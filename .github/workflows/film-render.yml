@@ -10,19 +10,19 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: film-render-\${{ github.ref }}
+  group: film-render-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      matrix: \${{ steps.matrix.outputs.value }}
+      matrix: ${{ steps.matrix.outputs.value }}
     steps:
       - id: matrix
         env:
-          FROM: \${{ inputs.from_frame || '0' }}
-          TO: \${{ inputs.to_frame || '479' }}
-          SIZE: \${{ inputs.chunk_size || '360' }}
+          FROM: ${{ inputs.from_frame || '0' }}
+          TO: ${{ inputs.to_frame || '479' }}
+          SIZE: ${{ inputs.chunk_size || '360' }}
         run: |
           node - <<'NODE'
           const from=Number(process.env.FROM),to=Number(process.env.TO),size=Number(process.env.SIZE);
@@ -35,29 +35,28 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: \${{ fromJson(needs.plan.outputs.matrix) }}
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: {node-version: 20}
-      - name: Install dependencies
+      - name: Install renderer dependencies
         working-directory: film
         run: npm install --no-audit --no-fund
-      - name: Install FFmpeg and serve repository
+      - name: Serve repository root
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
-          npx --yes http-server . -p 4173 -c-1 >/tmp/film-http.log 2>&1 &
+          python3 -m http.server 4173 >/tmp/film-http.log 2>&1 &
           for i in {1..30}; do curl -fsS http://127.0.0.1:4173/film/ >/dev/null && break; sleep 1; done
       - name: Render frame chunk
         working-directory: film
         env:
-          FROM_FRAME: \${{ matrix.from }}
-          TO_FRAME: \${{ matrix.to }}
+          FROM_FRAME: ${{ matrix.from }}
+          TO_FRAME: ${{ matrix.to }}
           RENDER_URL: http://127.0.0.1:4173/film/?render=1
         run: node render/puppeteer.js
       - uses: actions/upload-artifact@v4
         with:
-          name: film-frames-\${{ matrix.from }}-\${{ matrix.to }}
+          name: film-frames-${{ matrix.from }}-${{ matrix.to }}
           path: film/frames/*.png
           if-no-files-found: error
           retention-days: 3
