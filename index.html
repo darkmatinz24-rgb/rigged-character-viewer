@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1220">
+  <title>Rigged Character Viewer</title>
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+  </script>
+  <style>
+    :root{color-scheme:dark;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;background:#0b1220;color:#f4f7ff}
+    *{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden}
+    body{background:radial-gradient(ellipse at 50% 38%,#1d3854 0,transparent 56%),#0b1220}
+    #stage{position:fixed;inset:0}canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
+    .top{position:fixed;z-index:2;top:max(14px,env(safe-area-inset-top));left:14px;right:14px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;pointer-events:none}
+    .brand,.hint,.panel{border:1px solid #b1cdef26;background:#0a111dcc;box-shadow:0 12px 40px #0004;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+    .brand{padding:11px 14px;border-radius:15px}.brand strong{display:block;font-size:13px;letter-spacing:.12em;text-transform:uppercase}.brand span{display:block;margin-top:3px;color:#94a9c5;font-size:11px}
+    .hint{padding:10px 12px;border-radius:12px;color:#a9bbd4;font-size:11px;text-align:right}
+    .panel{position:fixed;z-index:2;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(440px,calc(100% - 28px));padding:14px;border-radius:18px}
+    .head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}.head label{color:#9fb2cc;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+    #status{color:#8fa7c6;font-size:11px;text-align:right}.controls{display:flex;gap:9px}
+    select,button{min-height:43px;border-radius:11px;border:1px solid #aac6eb2e;color:#f4f7ff;background:#172438;font:inherit;font-size:13px}
+    select{min-width:0;flex:1;padding:0 12px}button{padding:0 17px;cursor:pointer;font-weight:650}
+    button.primary{color:#07121b;border-color:transparent;background:linear-gradient(135deg,#8de7d2,#67b9ed)}
+    button:disabled,select:disabled{opacity:.45;cursor:not-allowed}
+    select:focus-visible,button:focus-visible{outline:2px solid #8de7d2;outline-offset:3px}
+    .note{margin-top:9px;color:#7186a3;font-size:10px;text-align:center}
+    #error{display:none;position:fixed;z-index:3;top:85px;left:14px;right:14px;max-width:560px;margin:auto;padding:12px 14px;border:1px solid #ff82824d;border-radius:12px;color:#ffd0d0;background:#421219e0;font-size:12px;line-height:1.5}
+    @media(max-width:520px){.top{top:max(11px,env(safe-area-inset-top));left:11px;right:11px}.brand{padding:9px 11px}.brand strong{font-size:11px}.brand span{font-size:10px}.hint{max-width:145px;padding:8px 9px;font-size:10px}.panel{padding:12px;bottom:max(11px,env(safe-area-inset-bottom))}button{padding:0 13px}}
+  </style>
+</head>
+<body>
+  <main id="stage" aria-label="Interactive 3D character viewer"></main>
+  <header class="top">
+    <div class="brand"><strong>Character Lab</strong><span>Rigged model · live animation</span></div>
+    <div class="hint">Drag to orbit<br>Pinch to zoom · two fingers to pan</div>
+  </header>
+  <div id="error" role="alert"></div>
+  <section class="panel" aria-label="Animation controls">
+    <div class="head"><label for="animation">Animation</label><span id="status" role="status" aria-live="polite">Loading character…</span></div>
+    <div class="controls">
+      <select id="animation" aria-label="Choose animation" disabled><option>Loading…</option></select>
+      <button id="play" class="primary" type="button" disabled>Pause</button>
+    </div>
+    <div class="note">Three.js 0.160.0 · Soldier sample model</div>
+  </section>
+  <script type="module">
+    import * as THREE from 'three';
+    import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+    import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+    const stage=document.querySelector('#stage');
+    const select=document.querySelector('#animation');
+    const playButton=document.querySelector('#play');
+    const status=document.querySelector('#status');
+    const errorBox=document.querySelector('#error');
+    const scene=new THREE.Scene();
+    scene.background=new THREE.Color(0x0b1220);
+    scene.fog=new THREE.Fog(0x0b1220,9,22);
+
+    const camera=new THREE.PerspectiveCamera(34,innerWidth/innerHeight,.1,100);
+    camera.position.set(3.1,2.25,6.2);
+
+    const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});
+    renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+    renderer.setSize(innerWidth,innerHeight);
+    renderer.shadowMap.enabled=true;
+    renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace=THREE.SRGBColorSpace;
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure=1.12;
+    stage.appendChild(renderer.domElement);
+
+    const controls=new OrbitControls(camera,renderer.domElement);
+    controls.enableDamping=true;
+    controls.dampingFactor=.065;
+    controls.minDistance=2.2;
+    controls.maxDistance=11;
+    controls.target.set(0,1,0);
+    controls.maxPolarAngle=Math.PI*.49;
+    controls.update();
+
+    scene.add(new THREE.HemisphereLight(0xbdd8ff,0x263044,2));
+    const keyLight=new THREE.DirectionalLight(0xffedda,3.2);
+    keyLight.position.set(3.5,7,4);
+    keyLight.castShadow=true;
+    keyLight.shadow.mapSize.set(2048,2048);
+    Object.assign(keyLight.shadow.camera,{left:-5,right:5,top:7,bottom:-4});
+    keyLight.shadow.bias=-.00015;
+    keyLight.shadow.normalBias=.025;
+    scene.add(keyLight);
+    const rimLight=new THREE.DirectionalLight(0x69aaff,1.5);
+    rimLight.position.set(-4,3,-4);
+    scene.add(rimLight);
+
+    const ground=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.MeshStandardMaterial({color:0x182437,roughness:.92,metalness:.02}));
+    ground.rotation.x=-Math.PI/2;
+    ground.position.y=-.015;
+    ground.receiveShadow=true;
+    scene.add(ground);
+    const grid=new THREE.GridHelper(30,30,0x38516e,0x25364d);
+    grid.position.y=.002;
+    grid.material.transparent=true;
+    grid.material.opacity=.2;
+    scene.add(grid);
+
+    let mixer=null,activeAction=null,isPlaying=true;
+    const actions=new Map();
+    const clock=new THREE.Clock();
+
+    function showError(message){
+      errorBox.textContent=message;
+      errorBox.style.display='block';
+      status.textContent='Could not load';
+    }
+    function chooseAnimation(name){
+      const next=actions.get(name);
+      if(!next||next===activeAction)return;
+      next.reset().fadeIn(.28).play();
+      if(activeAction)activeAction.fadeOut(.28);
+      activeAction=next;
+      if(!isPlaying)mixer.timeScale=0;
+    }
+
+    const modelUrl='https://threejs.org/examples/models/gltf/Soldier.glb';
+    const maxLoadAttempts=3;
+    function loadCharacter(attempt=1){
+      status.textContent=attempt===1?'Loading character…':'Retrying character load ('+attempt+'/'+maxLoadAttempts+')…';
+      new GLTFLoader().load(
+      modelUrl,
+      (gltf)=>{
+        const model=gltf.scene;
+        model.traverse((o)=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+        scene.add(model);
+        mixer=new THREE.AnimationMixer(model);
+        gltf.animations.forEach((clip)=>actions.set(clip.name,mixer.clipAction(clip)));
+        const preferred=['Idle','Walk','Run'];
+        const names=preferred.filter((n)=>actions.has(n));
+        for(const name of actions.keys())if(!names.includes(name))names.push(name);
+        select.replaceChildren(...names.map((name)=>{
+          const option=document.createElement('option');option.value=name;option.textContent=name;return option;
+        }));
+        select.disabled=names.length===0;
+        playButton.disabled=names.length===0;
+        if(names.length){
+          select.value=names.includes('Idle')?'Idle':names[0];
+          activeAction=actions.get(select.value);
+          activeAction.play();
+        }
+        status.textContent=names.length+' animations ready';
+      },
+      (event)=>{if(event.total)status.textContent='Loading '+Math.round(event.loaded/event.total*100)+'%';},
+      (error)=>{
+        console.error('Soldier.glb load failed',error);
+        if(attempt<maxLoadAttempts){
+          setTimeout(()=>loadCharacter(attempt+1),700*attempt);
+        }else{
+          showError('The sample character could not be downloaded after 3 attempts. Check your connection and reload. Model host: threejs.org.');
+        }
+      }
+      );
+    }
+    loadCharacter();
+
+    select.addEventListener('change',()=>chooseAnimation(select.value));
+    playButton.addEventListener('click',()=>{
+      if(!mixer)return;
+      isPlaying=!isPlaying;
+      mixer.timeScale=isPlaying?1:0;
+      playButton.textContent=isPlaying?'Pause':'Play';
+      status.textContent=isPlaying?select.value+' · playing':'Paused';
+    });
+    function resize(){
+      camera.aspect=innerWidth/innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+      renderer.setSize(innerWidth,innerHeight);
+    }
+    addEventListener('resize',resize,{passive:true});
+    renderer.setAnimationLoop(()=>{
+      const delta=Math.min(clock.getDelta(),.05);
+      if(mixer&&isPlaying)mixer.update(delta);
+      controls.update();
+      renderer.render(scene,camera);
+    });
+  </script>
+</body>
+</html>
