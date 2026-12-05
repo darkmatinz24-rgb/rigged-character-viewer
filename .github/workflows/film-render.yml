@@ -21,7 +21,7 @@ jobs:
       - id: matrix
         env:
           FROM: ${{ inputs.from_frame || '0' }}
-          TO: ${{ inputs.to_frame || '479' }}
+          TO: ${{ inputs.to_frame || (github.event_name == 'push' && '2' || '479') }}
           SIZE: ${{ inputs.chunk_size || '360' }}
         run: |
           node - <<'NODE'
