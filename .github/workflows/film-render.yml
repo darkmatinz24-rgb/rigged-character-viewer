@@ -25,9 +25,15 @@ jobs:
           SIZE: ${{ inputs.chunk_size || '360' }}
         run: |
           node - <<'NODE'
-          const from=Number(process.env.FROM),to=Number(process.env.TO),size=Number(process.env.SIZE);
-          if(!Number.isInteger(from)||!Number.isInteger(to)||!Number.isInteger(size)||from<0||to<from||size<1)throw Error("Invalid frame range/chunk size");
-          const include=[];for(let n=from;n<=to;n+=size)include.push({from:n,to:Math.min(to,n+size-1)});
+          const integer = (name) => {
+            const raw = String(process.env[name] ?? "").trim().replace(/^\\\\(?=\\d)/, "");
+            if (!/^\\d+$/.test(raw)) throw new Error(`Invalid ${name}: ${JSON.stringify(process.env[name])}`);
+            return Number(raw);
+          };
+          const from=integer("FROM"),to=integer("TO"),size=integer("SIZE");
+          if(to<from||size<1)throw Error("Invalid frame range/chunk size");
+          const include=[];
+          for(let n=from;n<=to;n+=size)include.push({from:n,to:Math.min(to,n+size-1)});
           require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT,"value="+JSON.stringify({include})+"\\n");
           NODE
   render:
