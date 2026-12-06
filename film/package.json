@@ -1,0 +1,1 @@
+{"name":"film-pipeline-phase1","private":true,"type":"module","scripts":{"render":"node render/puppeteer.js"},"dependencies":{"puppeteer":"^24.15.0","http-server":"^14.1.1"}}

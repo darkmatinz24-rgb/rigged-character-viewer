@@ -1,0 +1,85 @@
+name: Render Film Pipeline Phase 1
+on:
+  workflow_dispatch:
+    inputs:
+      from_frame: {description: First frame inclusive, required: true, default: "0", type: string}
+      to_frame: {description: Last frame inclusive, required: true, default: "479", type: string}
+      chunk_size: {description: Frames per chunk, required: true, default: "360", type: string}
+  push:
+    paths: ["film/sequence.json","film/src/**","film/render/**",".github/workflows/film-render.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: film-render-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.value }}
+    steps:
+      - id: matrix
+        env:
+          FROM: ${{ inputs.from_frame || '0' }}
+          TO: ${{ inputs.to_frame || '479' }}
+          SIZE: ${{ inputs.chunk_size || '360' }}
+        run: |
+          node - <<'NODE'
+          const integer = (name) => {
+            const raw = String(process.env[name] ?? "").trim();
+            if (!/^[0-9]+$/.test(raw)) throw new Error(`Invalid ${name}: ${JSON.stringify(process.env[name])}`);
+            return Number(raw);
+          };
+          const from=integer("FROM"),to=integer("TO"),size=integer("SIZE");
+          if(to<from||size<1)throw Error("Invalid frame range/chunk size");
+          const include=[];
+          for(let n=from;n<=to;n+=size)include.push({from:n,to:Math.min(to,n+size-1)});
+          require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT,"value="+JSON.stringify({include})+String.fromCharCode(10));
+          NODE
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - name: Install renderer dependencies
+        working-directory: film
+        run: npm install --no-audit --no-fund
+      - name: Serve repository root
+        run: |
+          python3 -m http.server 4173 >/tmp/film-http.log 2>&1 &
+          for i in {1..30}; do curl -fsS http://127.0.0.1:4173/film/ >/dev/null && break; sleep 1; done
+      - name: Render frame chunk
+        working-directory: film
+        env:
+          FROM_FRAME: ${{ matrix.from }}
+          TO_FRAME: ${{ matrix.to }}
+          RENDER_URL: http://127.0.0.1:4173/film/?render=1
+        run: node render/puppeteer.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: film-frames-${{ matrix.from }}-${{ matrix.to }}
+          path: film/frames/*.png
+          if-no-files-found: error
+          retention-days: 3
+  encode:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: film-frames-*,path: frames,merge-multiple: true}
+      - name: Encode MP4
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          mkdir -p out
+          ffmpeg -hide_banner -y -framerate 24 -i frames/frame_%04d.png -frames:v 480 -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -movflags +faststart out/phase1.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: film-phase1-mp4
+          path: out/phase1.mp4
+          retention-days: 14
